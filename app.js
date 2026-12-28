@@ -431,7 +431,7 @@ linkPositionControls(['stickerX','stickerY','stickerSize','stickerAngle'],'stick
 linkPositionControls(['partX','partY','partSize','partLineHeight'],'text');
 
 function draw(){if(ready){render(canvas,time,S,!play);saveDraft();}}
-function loop(now){if(play){time=(now-started)/1000;render(canvas,time);if(time*S.speed>2.4){$('stageStatus').textContent='열린 편지 · 모션';}else $('stageStatus').textContent='개봉 중';}raf=requestAnimationFrame(loop);}
+function loop(now){if(play&&!busy){time=(now-started)/1000;render(canvas,time);if(time*S.speed>2.4){$('stageStatus').textContent='열린 편지 · 모션';}else $('stageStatus').textContent='개봉 중';}raf=requestAnimationFrame(loop);}
 function updateMode(){ $('editMode').classList.toggle('active',!play);$('playMode').classList.toggle('active',play);$('playPause').textContent=play?'Ⅱ':'▶';$('playPause').setAttribute('aria-label',play?'모션 정지':'모션 재생');$('stageStatus').textContent=play?'개봉 중':'편집 미리보기';}
 function start(){if(!ready)return;selection=null;paintSelection();play=true;time=0;started=performance.now();updateMode();draw();}
 function stop(){play=false;time=3;updateMode();draw();}
@@ -660,7 +660,7 @@ for(const [id,key] of [['stickerStroke','stroke'],['stickerShadow','shadow']])$(
 $('deleteSticker').onclick=()=>{S.stickers.splice(selected,1);selected=-1;selection=null;renderStickerUI();draw();};
 $('reset').onclick=()=>{if(!confirm('현재 편지 작업을 초기화할까요?'))return;restoreIssue=false;missingStickerRefs=[];missingFontRefs=[];S=structuredClone(defaults);if(ready&&!images[S.theme])S.theme=themes.find(t=>images[t])||S.theme;photoImage=null;backgroundImage=null;photoRef=null;backgroundRef=null;$('backgroundUploadLabel').textContent='배경 이미지 선택';selected=-1;selection=null;activeTextPart='greeting';$('uploadLabel').textContent='이미지 선택';sync();stop();toast('초기화했어요.');};
 function download(blob,name){let a=document.createElement('a');let url=URL.createObjectURL(blob);a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),3000);}
-const exportSettingIds=['pngResolution','gifResolution','mp4Resolution','duration'];
+const exportSettingIds=['pngResolution','gifResolution','gifFPS','mp4Resolution','mp4Quality','duration'];
 for(const id of exportSettingIds)$(id).addEventListener('change',saveDraft);
 const dialog=$('exportDialog');$('exportOpen').onclick=()=>dialog.showModal();$('exportClose').onclick=() => dialog.close();$('exportSettingsDone').onclick=()=>dialog.close();
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -670,6 +670,9 @@ async function exportFile(f){
  if(busy||!ready)return;
  busy=true;exportButtons.forEach(b=>b.disabled=true);progress('저장 준비 중…');
  const settings=structuredClone(S),uploaded=photoImage,bgUploaded=backgroundImage,secs=Number($('duration').value),out=document.createElement('canvas');let width=Number($(f+'Resolution').value);out.width=width;out.height=Math.round(width*H/W/2)*2;
+ // GIF reads many frames back to the CPU; request the readback-optimized context up front.
+ const outCtx=out.getContext('2d',f==='gif'?{willReadFrequently:true}:undefined);
+ outCtx.imageSmoothingEnabled=true;outCtx.imageSmoothingQuality='high';
  let stream=null;
  try{
   await Promise.all(Object.entries(settings.styles).map(([part,style])=>ensureStyleFont(style,settings[part])));
@@ -679,21 +682,69 @@ async function exportFile(f){
    const blob=await new Promise(r=>out.toBlob(r,'image/png'));if(!blob)throw Error('PNG 생성 실패');
    download(blob,'dear-you-'+settings.theme+'.png');
   }else if(f==='gif'){
-   const fps=12;let sample=[];
-   for(let t of [0,1,2.6,secs-0.1]){render(out,t,settings,false,false,uploaded,bgUploaded);sample.push(out.getContext('2d').getImageData(0,0,out.width,out.height).data);}
-   let enc=new DearGif(out.width,out.height,sample,Math.round(100/fps));for(let i=0;i<secs*fps;i++){render(out,i/fps,settings,false,false,uploaded,bgUploaded);enc.frame(out.getContext('2d').getImageData(0,0,out.width,out.height).data);if(i%3===0){progress('GIF 만드는 중… '+Math.round((i+1)/(secs*fps)*100)+'%');await sleep(0);}}
+   const fps=Number($('gifFPS').value)||25,total=Math.round(secs*fps),sample=[];
+   for(const t of [0,.7,1.4,2.2,3,secs-.1]){
+    render(out,t,settings,false,false,uploaded,bgUploaded);
+    sample.push(outCtx.getImageData(0,0,out.width,out.height).data);
+   }
+   const enc=new DearGif(out.width,out.height,sample);
+   for(let i=0;i<total;i++){
+    render(out,i/fps,settings,false,false,uploaded,bgUploaded);
+    // GIF timing is in hundredths of a second. 25fps is exactly 4cs;
+    // alternate delays for other rates to avoid duration drift.
+    const delay=Math.max(2,Math.round((i+1)*100/fps)-Math.round(i*100/fps));
+    enc.frame(outCtx.getImageData(0,0,out.width,out.height).data,delay);
+    if(i%3===0||i===total-1){progress('GIF 만드는 중… '+Math.round((i+1)/total*100)+'%');await sleep(0);}
+   }
    download(enc.finish(),'dear-you-'+settings.theme+'.gif');
   }else{
-   if(!window.MediaRecorder||!out.captureStream)throw Error('이 브라우저는 MP4 저장을 지원하지 않아요. 최신 Chrome이나 Edge에서 다시 시도해주세요.');
-   const mime=['video/mp4;codecs=avc1.42001f','video/mp4;codecs=avc1.4d0028','video/mp4'].find(x=>MediaRecorder.isTypeSupported(x));
-   if(!mime)throw Error('이 브라우저에서는 MP4 코덱을 지원하지 않아요. 최신 Chrome 또는 Edge에서 다시 시도해주세요.');
-   render(out,0,settings,false,false,uploaded,bgUploaded);stream=out.captureStream(30);
-   const rec=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:4500000});let chunks=[];
-   const done=new Promise((res,rej)=>{rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};rec.onstop=()=>res(new Blob(chunks,{type:'video/mp4'}));rec.onerror=e=>rej(e.error||Error('영상 인코딩 실패'));});
-   // Attach an error handler up front, so a recorder error during frame capture is not unhandled.
-   done.catch(()=>{});
-   rec.start(200);let begin=performance.now();await new Promise(res=>{function tick(n){let t=(n-begin)/1000;render(out,Math.min(t,secs),settings,false,false,uploaded,bgUploaded);progress('MP4 녹화 중… '+Math.round(Math.min(t/secs,1)*100)+'%');if(t<secs&&rec.state==='recording')requestAnimationFrame(tick);else res();}requestAnimationFrame(tick);});
-   if(rec.state!=='inactive')rec.stop();const blob=await done;if(!blob.size)throw Error('MP4 영상 생성에 실패했어요.');
+   const fps=30,high=$('mp4Quality').value==='high';
+   const bitrate=Math.round((high?24000000:10000000)*(out.width*out.height)/(1440*1152));
+   const drawFrame=t=>render(out,t,settings,false,false,uploaded,bgUploaded);
+   let blob=null;
+   // Render and encode every frame at exact timestamps whenever WebCodecs is available.
+   // This does not depend on the speed of the user's screen or live capture.
+   try{
+    blob=await DearMP4.encode(out,fps,secs,bitrate,drawFrame,n=>progress('MP4 만드는 중… '+n+'%'));
+   }catch(e){console.warn('Direct video encoder unavailable; using recorder:',e?.message);}
+   if(!blob){
+    if(!window.MediaRecorder||!out.captureStream)throw Error('이 브라우저는 MP4 저장을 지원하지 않아요. 최신 Chrome이나 Edge에서 다시 시도해주세요.');
+    const preferredLevel=out.width>=1800?'32':'2a';
+    const candidates=['video/mp4','video/mp4;codecs=avc1.4200'+preferredLevel,'video/mp4;codecs=avc1.42001f'];
+    drawFrame(0);stream=out.captureStream(fps);
+    let rec=null;
+    for(const mimeType of candidates){
+     if(!MediaRecorder.isTypeSupported(mimeType))continue;
+     try{rec=new MediaRecorder(stream,{mimeType,videoBitsPerSecond:bitrate});break;}catch(e){}
+    }
+    if(!rec)throw Error('이 브라우저에서는 MP4 인코딩을 지원하지 않아요. 최신 Chrome 또는 Edge에서 다시 시도해주세요.');
+    const track=stream.getVideoTracks()[0],chunks=[];
+    const done=new Promise((res,rej)=>{rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};rec.onstop=()=>res(new Blob(chunks,{type:'video/mp4'}));rec.onerror=e=>rej(e.error||Error('영상 인코딩 실패'));});
+    done.catch(()=>{});
+    rec.start(250);const begin=performance.now();
+    try{
+     // Trigger canvas capture explicitly, using the elapsed clock only for the compatibility path.
+     await new Promise(res=>{function tick(n){
+      const t=Math.max(0,(n-begin)/1000);
+      if(rec.state!=='recording'){res();return;}
+      drawFrame(Math.min(t,secs));if(track?.requestFrame)track.requestFrame();
+      progress('MP4 녹화 중… '+Math.round(Math.min(t/secs,1)*100)+'%');
+      if(t<secs)requestAnimationFrame(tick);else res();
+     }requestAnimationFrame(tick);});
+    }finally{if(rec.state!=='inactive')rec.stop();}
+    blob=await done;
+    // A successful recorder stop can still yield an incomplete/one-frame video.
+    const url=URL.createObjectURL(blob),video=document.createElement('video');
+    try{
+     video.preload='metadata';
+     const duration=await new Promise((resolve,reject)=>{
+      const id=setTimeout(()=>reject(Error('MP4 영상 길이를 확인할 수 없습니다.')),4500);
+      video.onloadedmetadata=()=>{clearTimeout(id);resolve(video.duration);};video.onerror=()=>{clearTimeout(id);reject(Error('MP4 영상 재생 정보를 읽을 수 없습니다.'));};video.src=url;
+     });
+     if(Number.isFinite(duration)&&duration<secs*.8)throw Error('영상이 중간에 끊겼어요. 해상도를 낮추거나 최신 Chrome에서 다시 시도해주세요.');
+    }finally{video.removeAttribute('src');video.load();URL.revokeObjectURL(url);}
+   }
+   if(!blob.size)throw Error('MP4 영상 생성에 실패했어요.');
    download(blob,'dear-you-'+settings.theme+'.mp4');
   }
   progress(f.toUpperCase()+' 저장 완료');toast('편지를 저장했어요.');
@@ -727,7 +778,7 @@ function currentDraft(){
   fonts:[...customFontAssets].map(([key,ref])=>({key,ref})).concat(missingFontRefs),
   stickerAssetNumber,customFontNumber,activeTextPart,
   tab:document.querySelector('.tab.active')?.dataset.tab||'paper',
-  exportSettings:Object.fromEntries(exportSettingIds.map(id=>[id,$(id).value]))};
+  exportQualityVersion:2,exportSettings:Object.fromEntries(exportSettingIds.map(id=>[id,$(id).value]))};
 }
 function draftRefs(d){return [d.photo,d.background,...(d.stickers||[]).map(a=>a.ref),...(d.fonts||[]).map(a=>a.ref)].filter(Boolean);}
 function saveDraft(){
@@ -795,7 +846,12 @@ async function restoreDraft(){
   for(const part of Object.keys(base.styles))if(!fontMap[base.styles[part].font]){warn();}
   if(d.activeTextPart in defaults.styles)activeTextPart=d.activeTextPart;
   if(['paper','text','photo','sticker','motion'].includes(d.tab))openTab(d.tab);
-  for(const id of exportSettingIds){const value=d.exportSettings?.[id];if([...$(id).options].some(o=>o.value===value))$(id).value=value;}
+  for(const id of exportSettingIds){
+   let value=d.exportSettings?.[id];
+   // Older drafts had 900px selected by default. Adopt the new quality preset once.
+   if(id==='mp4Resolution'&&!d.exportQualityVersion&&value==='900')value='1440';
+   if([...$(id).options].some(o=>o.value===value))$(id).value=value;
+  }
   rebuildFontSelect();renderCustomStickerLibrary();
   if(restoreIssue){draftStatus('일부 첨부 파일 복원 실패',true);toast('일부 첨부 파일을 복원하지 못했어요. 브라우저 저장공간을 확인해 주세요.');}
  }catch(e){restoreIssue=true;draftStatus('이전 작업 불러오기 실패',true);console.warn('Draft restore unavailable',e?.name);}
