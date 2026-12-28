@@ -1,7 +1,9 @@
 'use strict';
 const $=id=>document.getElementById(id), canvas=$('canvas'), W=900,H=720;
-const defaults={theme:'white',paperStyle:'basic',photo:true,float:true,background:'#ffffff',bgMode:'solid',transparentBG:false,bgZoom:100,bgX:0,bgY:0,bgRotation:0,bgFlipX:false,bgFlipY:false,gradientStart:'#e4d9c8',gradientEnd:'#8c9caa',gradientAngle:135,backgroundBlur:0,envelopeTitle:'',envelopeSub:'',envelopeColor:'#514138',envelopeSize:22,greeting:'Dear you,',message:'편지를 쓰고자 펜을 들었습니다.\n\n이곳에서 먹은 도넛은 그다지 맛이 없네요.',signature:'P.S 얌전히 지내고 계세요.',date:'',font:'serif',styles:{greeting:{font:'serif',weight:'italic',color:'#514138',size:22,lineHeight:5,align:'left',x:0,y:31},message:{font:'serif',weight:'normal',color:'#514138',size:10,lineHeight:-2,align:'left',x:0,y:65},signature:{font:'serif',weight:'italic',color:'#514138',size:10,lineHeight:3,align:'right',x:0,y:128},date:{font:'serif',weight:'normal',color:'#514138',size:11,lineHeight:2,align:'right',x:0,y:15}},caption:'',zoom:100,photoX:0,photoY:0,photoRotation:0,brightness:100,contrast:100,gray:false,photoLift:0,angle:-5,amplitude:3.5,period:5,speed:1,shadow:28,blur:6,stickers:[]};
-let S=structuredClone(defaults), images={}, photoImage=null, backgroundImage=null, selected=-1, activeTextPart='greeting', play=false, started=0, time=0, raf, busy=false, ready=false;
+const envelopeParts=['envelopeTitle','envelopeSub'],letterParts=['greeting','message','signature','date'];
+const isEnvelopePart=part=>envelopeParts.includes(part);
+const defaults={theme:'white',paperStyle:'basic',photo:true,float:true,background:'#ffffff',bgMode:'solid',transparentBG:false,bgZoom:100,bgX:0,bgY:0,bgRotation:0,bgFlipX:false,bgFlipY:false,gradientStart:'#e4d9c8',gradientEnd:'#8c9caa',gradientAngle:135,backgroundBlur:0,envelopeTitle:'',envelopeSub:'',envelopeColor:'#514138',envelopeSize:22,greeting:'Dear you,',message:'편지를 쓰고자 펜을 들었습니다.\n\n이곳에서 먹은 도넛은 그다지 맛이 없네요.',signature:'P.S 얌전히 지내고 계세요.',date:'',font:'serif',styles:{greeting:{font:'serif',weight:'italic',color:'#514138',size:22,lineHeight:5,align:'left',x:0,y:31},message:{font:'serif',weight:'normal',color:'#514138',size:10,lineHeight:-2,align:'left',x:0,y:65},signature:{font:'serif',weight:'italic',color:'#514138',size:10,lineHeight:3,align:'right',x:0,y:128},date:{font:'serif',weight:'normal',color:'#514138',size:11,lineHeight:2,align:'right',x:0,y:15},envelopeTitle:{font:'serif',weight:'italic',color:'#514138',size:22,lineHeight:4,align:'center',x:0,y:247},envelopeSub:{font:'serif',weight:'normal',color:'#514138',size:11,lineHeight:2,align:'center',x:0,y:275}},caption:'',zoom:100,photoX:0,photoY:0,photoRotation:0,brightness:100,contrast:100,gray:false,photoLift:0,angle:-5,amplitude:3.5,period:5,speed:1,shadow:28,blur:6,stickers:[]};
+let S=structuredClone(defaults), images={}, photoImage=null, backgroundImage=null, selected=-1, activeTextPart='envelopeTitle', activeLetterPart='greeting', activeEnvelopePart='envelopeTitle', play=false, started=0, time=0, raf, busy=false, ready=false;
 let stampImage=null;const stampTint=new Map();
 const lineArt={},lineTint=new Map();
 const names=['envelope_back','envelope_front','envelope_flap','letter','polaroid'];
@@ -234,6 +236,19 @@ function drawStickers(c,s,target,w,h){
  }
 }
 function fontFor(style){return (style.weight==='bold italic'?'italic bold':style.weight)+' '+style.size+'px '+(fontMap[style.font]||fontMap.serif);}
+function envelopeText(c,s){
+ const left=61,right=441,maxWidth=380;
+ for(const part of envelopeParts){
+  const value=s[part],style=s.styles[part];if(!value)continue;
+  c.font=fontFor(style);c.fillStyle=style.color;c.textBaseline='middle';c.textAlign=style.align;
+  const ax=(style.align==='left'?left:style.align==='right'?right:251)+style.x;
+  const lines=splitLines(c,value,maxWidth),step=Math.max(1,style.size+style.lineHeight);
+  const bw=Math.max(style.size,Math.min(maxWidth,Math.max(...lines.map(line=>c.measureText(line).width))));
+  const bx=style.align==='left'?ax:style.align==='right'?ax-bw:ax-bw/2;
+  for(let i=0;i<lines.length;i++)textLine(c,lines[i],ax,style.y+i*step,maxWidth);
+  if(collectRegions)recordRegion({type:'text',part,target:'envelope',matrix:matrixOf(c),parent:matrixOf(c),box:[bx,style.y-style.size/2,bw,(lines.length-1)*step+style.size],label:partNames[part]});
+ }
+}
 function letterText(c,s,pair,w){
  const left=pair?58:24,right=w-24,maxWidth=right-left,limit=316;
  let clipped=false;
@@ -361,8 +376,7 @@ function render(target,t,s=S,forceOpen=false,transparent=false,uploaded=photoIma
  shadow(c,s,.42);c.drawImage(a.envelope_front,0,0);noShadow(c);
  c.save();c.translate(249,233);
  c.beginPath();c.moveTo(0,0);c.lineTo(251,172);c.lineTo(503,0);c.lineTo(503,335);c.lineTo(0,335);c.closePath();c.clip();
- c.fillStyle=s.envelopeColor;c.textAlign='center';c.textBaseline='middle';c.font='italic '+s.envelopeSize+'px '+fontMap[s.font];textLine(c,s.envelopeTitle,251,247,380);
- c.font='11px '+fontMap[s.font];textLine(c,s.envelopeSub,251,275,380);drawStickers(c,s,'envelope',503,335);c.restore();
+ envelopeText(c,s);drawStickers(c,s,'envelope',503,335);c.restore();
  if(co>=0)flap();c.restore();
  if(target===canvas)paintSelection();collectRegions=false;
 }
@@ -411,6 +425,7 @@ function pickRegion(p){
  return [...hitRegions].reverse().find(r=>{
   if(r.type==='background')return p.x>=0&&p.x<=W&&p.y>=0&&p.y<=H;
   if((r.target==='photo'||r.target==='letter')&&covered(p))return false;
+  if(r.type==='text'&&r.target==='envelope'&&!covered(p))return false;
   return inBox(r,p);
  });
 }
@@ -420,7 +435,7 @@ canvas.addEventListener('pointerdown',e=>{
  const p=pointOnCanvas(e),r=pickRegion(p);
  if(!r){selectPreview(null);return;}
  if(r.type==='sticker'){openTab('sticker');selected=r.index;selection={type:'sticker',index:r.index};renderStickerUI();}
- else if(r.type==='text'){openTab('text');activeTextPart=r.part;selection={type:'text',part:r.part};renderTextPart();}
+ else if(r.type==='text'){openTab(isEnvelopePart(r.part)?'paper':'text',r.part);selection={type:'text',part:r.part};}
  else{openTab(r.type==='photo'?'photo':'paper');selection={type:r.type};}
  if(r.type==='photo'&&!photoImage){draw();return;}
  const start=local(r.parent,p.x,p.y);
@@ -439,7 +454,7 @@ canvas.addEventListener('pointermove',e=>{
   const k=S.stickers[r.index];k.x=Math.round(clamp(x+dx*100/r.w,0,100));k.y=Math.round(clamp(y+dy*100/r.h,0,100));
   for(const [id,value] of [['stickerX',k.x],['stickerY',k.y]]){$(id).value=value;syncRangeValue(id,true);}
  }else if(r.type==='text'){
-  const style=S.styles[r.part];style.x=Math.round(clamp(x+dx,-250,250));style.y=Math.round(clamp(y+dy,-30,400));
+  const style=S.styles[r.part];style.x=Math.round(clamp(x+dx,-250,250));style.y=Math.round(clamp(y+dy,-30,isEnvelopePart(r.part)?335:400));
   for(const [id,value] of [['partX',style.x],['partY',style.y]]){$(id).value=value;syncRangeValue(id,true);}
  }else if(r.type==='photo'){
   S.photoX=Math.round(clamp(x+dx/.85,-100,100));S.photoY=Math.round(clamp(y+dy/.85,-100,100));updateField('photoX');updateField('photoY');
@@ -468,8 +483,8 @@ function updateMode(){ $('editMode').classList.toggle('active',!play);$('playMod
 function start(){if(!ready)return;selection=null;paintSelection();play=true;time=0;started=performance.now();updateMode();draw();}
 function stop(){play=false;time=3;updateMode();draw();}
 function toast(msg){$('toast').textContent=msg;$('toast').classList.add('show');clearTimeout(toast.timer);toast.timer=setTimeout(()=>$('toast').classList.remove('show'),2700);}
-const numeric=['bgZoom','bgX','bgY','bgRotation','gradientAngle','backgroundBlur','envelopeSize','zoom','photoX','photoY','photoRotation','brightness','contrast','photoLift','angle','amplitude','period','speed','shadow','blur'];
-const fields=['envelopeTitle','envelopeSub','envelopeColor','greeting','message','signature','date','caption','background','gradientStart','gradientEnd',...numeric,'gray'];
+const numeric=['bgZoom','bgX','bgY','bgRotation','gradientAngle','backgroundBlur','zoom','photoX','photoY','photoRotation','brightness','contrast','photoLift','angle','amplitude','period','speed','shadow','blur'];
+const fields=['envelopeTitle','envelopeSub','greeting','message','signature','date','caption','background','gradientStart','gradientEnd',...numeric,'gray'];
 function resizeNumber(out){if(out)out.style.width=Math.max(30,Math.min(63,12+Math.max(2,String(out.value).length)*8.8))+'px';}
 function syncRangeValue(id,force=false){const slider=$(id);if(!slider||slider.type!=='range')return;const out=$(id+'Out');if(out){if(force||document.activeElement!==out)out.value=slider.value;resizeNumber(out);}}
 function updateField(id){const e=$(id);if(!e)return;if(e.type==='checkbox')e.checked=S[id];else e.value=S[id];syncRangeValue(id);}
@@ -518,13 +533,15 @@ function updateBG(){
  $('stage').style.background=S.background;
 }
 function sync(){fields.forEach(updateField);updateToggles();updateTheme();updateBG();renderTextPart();renderStickerUI();draw();}
-fields.forEach(id=>{$(id).addEventListener('input',()=>{const e=$(id);S[id]=e.type==='checkbox'?e.checked:numeric.includes(id)?Number(e.value):e.value;updateField(id);if(['background','gradientStart','gradientEnd','gradientAngle','backgroundBlur','bgZoom','bgX','bgY','bgRotation'].includes(id))updateBG();draw();if(['greeting','message','signature','date'].includes(id)){if(id===activeTextPart){updateFontPickerLabel();refreshFontPreviewOptions();}refreshLoadedPart(id);}});});
+fields.forEach(id=>{$(id).addEventListener('input',()=>{const e=$(id);S[id]=e.type==='checkbox'?e.checked:numeric.includes(id)?Number(e.value):e.value;updateField(id);if(['background','gradientStart','gradientEnd','gradientAngle','backgroundBlur','bgZoom','bgX','bgY','bgRotation'].includes(id))updateBG();draw();if(letterParts.includes(id)||envelopeParts.includes(id)){if(id===activeTextPart){updateFontPickerLabel();refreshFontPreviewOptions();}refreshLoadedPart(id);}});});
 function setTheme(next){
  if(ready&&!images[next]){toast('이 종이 테마를 불러오지 못했어요. 다른 테마를 선택해 주세요.');return;}
  const currentDefault=S.theme==='black'?'#f3f0e9':defaults.envelopeColor;
- // Keep explicit custom colors; switch the default ink only for a dark envelope.
- if(S.envelopeColor.toLowerCase()===currentDefault)S.envelopeColor=next==='black'?'#f3f0e9':defaults.envelopeColor;
- S.theme=next;updateField('envelopeColor');updateTheme();draw();
+ // Keep each explicit custom ink color; adapt only the default to the new paper.
+ const nextDefault=next==='black'?'#f3f0e9':defaults.envelopeColor;
+ for(const part of envelopeParts)if(S.styles[part].color.toLowerCase()===currentDefault)S.styles[part].color=nextDefault;
+ S.envelopeColor=nextDefault;
+ S.theme=next;if(isEnvelopePart(activeTextPart))$('partColor').value=S.styles[activeTextPart].color;updateTheme();draw();
 }
 document.querySelectorAll('[data-theme]').forEach(b=>b.addEventListener('click',()=>setTheme(b.dataset.theme)));
 document.querySelectorAll('[data-paper-style]').forEach(b=>b.onclick=()=>{if(b.disabled||!images[S.theme])return;S.paperStyle=b.dataset.paperStyle;updateTheme();draw();});
@@ -546,12 +563,19 @@ $('removeBackground').onclick=()=>{backgroundImage=null;backgroundRef=null;selec
 
 ['photoToggle','photoToggle2'].forEach(id=>$(id).addEventListener('click',()=>{S.photo=!S.photo;updateToggles();draw();}));
 ['floatToggle','floatToggle2'].forEach(id=>$(id).addEventListener('click',()=>{S.float=!S.float;updateToggles();draw();}));
-function openTab(tab){document.querySelectorAll('.tab').forEach(i=>{i.classList.toggle('active',i.dataset.tab===tab);i.setAttribute('aria-selected',String(i.dataset.tab===tab));});document.querySelectorAll('.panel').forEach(p=>p.hidden=p.id!=='panel-'+tab);}
+function openTab(tab,part){
+ document.querySelectorAll('.tab').forEach(i=>{i.classList.toggle('active',i.dataset.tab===tab);i.setAttribute('aria-selected',String(i.dataset.tab===tab));});
+ document.querySelectorAll('.panel').forEach(p=>p.hidden=p.id!=='panel-'+tab);
+ if(tab==='paper'||tab==='text'){
+  activeTextPart=tab==='paper'?(envelopeParts.includes(part)?part:activeEnvelopePart):(letterParts.includes(part)?part:activeLetterPart);
+  renderTextPart();
+ }
+}
 document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>{openTab(b.dataset.tab);selection=null;draw();}));
 $('playMode').onclick=start;$('restart').onclick=start;$('editMode').onclick=stop;$('playPause').onclick=()=>play?stop():start();
 $('photoFile').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;try{const im=await imageFromBlob(f),ref=await rememberAsset(f,f.name);photoImage=im;photoRef=ref;S.photo=true;selection={type:'photo'};$('uploadLabel').textContent=shortName(f.name,25);updateToggles();draw();toast(ref.id?'사진을 추가했어요.':'사진을 추가했지만 브라우저에 저장하지 못했어요.');}catch(err){toast('이미지를 불러오지 못했어요.');}};
 $('removePhoto').onclick=()=>{photoImage=null;photoRef=null;selection=null;$('uploadLabel').textContent='이미지 선택';draw();};
-const partNames={greeting:'인사말',message:'본문',signature:'서명',date:'날짜'};
+const partNames={greeting:'인사말',message:'본문',signature:'서명',date:'날짜',envelopeTitle:'앞면 제목',envelopeSub:'하단 문구'};
 const partFields={partFont:'font',partWeight:'weight',partColor:'color',partSize:'size',partLineHeight:'lineHeight',partAlign:'align',partX:'x',partY:'y'};
 function rebuildFontSelect(){
  const select=$('partFont');select.replaceChildren();
@@ -560,7 +584,7 @@ function rebuildFontSelect(){
 }
 function fontPreviewText(entry){
  const value=String(S[activeTextPart]??'');
- return value.trim()?value:(activeTextPart==='date'?'YYYY. MM. DD.':fontSample(entry));
+ return value.trim()?value:((activeTextPart==='date'||activeTextPart==='envelopeSub')?'YYYY. MM. DD.':activeTextPart==='envelopeTitle'?'For you.':fontSample(entry));
 }
 function setFontPreview(sample,entry){
  const value=fontPreviewText(entry);
@@ -603,9 +627,20 @@ function chooseFont(id){
  S.styles[activeTextPart].font=id;$('partFont').value=id;updateFontPickerLabel();setFontPicker(false,true);draw();refreshLoadedPart(activeTextPart);
 }
 function renderTextPart(){
- document.querySelectorAll('[data-text-part]').forEach(b=>{let on=b.dataset.textPart===activeTextPart;b.classList.toggle('active',on);b.setAttribute('aria-selected',String(on));});
- document.querySelectorAll('[data-text-content]').forEach(el=>el.hidden=el.dataset.textContent!==activeTextPart);
+ const envelope=isEnvelopePart(activeTextPart);
+ if(envelope)activeEnvelopePart=activeTextPart;else activeLetterPart=activeTextPart;
+ document.querySelectorAll('[data-text-part]').forEach(b=>{
+  const on=b.dataset.textPart===(isEnvelopePart(b.dataset.textPart)?activeEnvelopePart:activeLetterPart);
+  b.classList.toggle('active',on);b.setAttribute('aria-selected',String(on));
+ });
+ document.querySelectorAll('[data-text-content]').forEach(el=>el.hidden=el.dataset.textContent!==(isEnvelopePart(el.dataset.textContent)?activeEnvelopePart:activeLetterPart));
+ // Move the one complete typography editor between the two sections.
+ // It retains the same category previews, uploaded fonts, events and sliders.
+ const mount=$(envelope?'envelopeTypographyMount':'letterTypographyMount'),editor=$('typographyControls');
+ if(editor.parentElement!==mount)mount.appendChild(editor);
  $('activeTextLabel').textContent=partNames[activeTextPart];
+ for(const id of ['partY','partYOut'])$(id).max=envelope?'335':'400';
+ for(const id of ['partSize','partSizeOut'])$(id).max=envelope?'64':'42';
  const style=S.styles[activeTextPart];
  for(const [id,key] of Object.entries(partFields)){const el=$(id);el.value=style[key];syncRangeValue(id,true);}
  setFontPicker(false);updateFontPickerLabel();refreshLoadedPart(activeTextPart);
@@ -621,7 +656,8 @@ $('fontPickerPanel').addEventListener('keydown',e=>{
  const from=items.indexOf(document.activeElement);let i=e.key==='Home'?0:e.key==='End'?items.length-1:e.key==='ArrowDown'?Math.min(items.length-1,from+1):Math.max(0,from-1);e.preventDefault();items[i].focus();
 });
 document.addEventListener('click',e=>{if(fontPickerOpen&&!$('fontPicker').contains(e.target))setFontPicker(false);});
-document.querySelectorAll('[data-text-part]').forEach(b=>b.addEventListener('click',()=>{activeTextPart=b.dataset.textPart;selectPreview('text',activeTextPart);renderTextPart();draw();}));
+document.querySelectorAll('[data-text-part]').forEach(b=>b.addEventListener('click',()=>{activeTextPart=b.dataset.textPart;renderTextPart();selectPreview('text',activeTextPart);}));
+for(const part of envelopeParts)$(part).addEventListener('focus',()=>{if(activeTextPart===part)selectPreview('text',part);});
 for(const [id,key] of Object.entries(partFields))$(id).addEventListener('input',()=>{let el=$(id);S.styles[activeTextPart][key]=el.type==='range'?Number(el.value):el.value;syncRangeValue(id);if(key==='font'){updateFontPickerLabel();refreshLoadedPart(activeTextPart);}if(key==='weight')refreshLoadedPart(activeTextPart);draw();});
 $('fontUploadBtn').onclick=()=>$('fontFile').click();
 async function registerCustomFont(key,name,blob){
@@ -631,14 +667,14 @@ async function registerCustomFont(key,name,blob){
  fontGroups.find(g=>g.id==='custom').entries.push({id:key,name,sample:'Dear you,'});
 }
 $('fontFile').onchange=async e=>{
- const f=e.target.files[0];e.target.value='';if(!f)return;
+ const f=e.target.files[0],part=activeTextPart;e.target.value='';if(!f)return;
  try{
   if(f.size>20*1024*1024)throw Error('폰트 파일은 20MB 이하로 선택해주세요.');
   if(!/\.(ttf|otf|woff2?)$/i.test(f.name))throw Error('TTF, OTF, WOFF 또는 WOFF2 파일을 선택해주세요.');
   const key='customfont'+(++customFontNumber),name=f.name.replace(/\.[^.]+$/,'');
   await registerCustomFont(key,name,f);
   const ref=await rememberAsset(f,name);customFontAssets.set(key,ref);
-  S.styles[activeTextPart].font=key;rebuildFontSelect();renderTextPart();draw();
+  S.styles[part].font=key;rebuildFontSelect();renderTextPart();refreshLoadedPart(part);draw();
   toast(ref.id?'폰트를 추가했어요.':'폰트를 추가했지만 브라우저에 저장하지 못했어요.');
  }catch(err){toast(err.message||'폰트를 읽지 못했어요.');}
 };
@@ -690,7 +726,7 @@ for(const [id,key] of Object.entries(stickerEffectFields))$(id).addEventListener
 for(const [id,key] of [['stickerStroke','stroke'],['stickerShadow','shadow']])$(id).onclick=()=>{const k=S.stickers[selected];if(!k||k.type!=='custom')return;k[key]=!k[key];renderStickerUI();draw();};
 [...numeric,'partSize','partLineHeight','partX','partY','stickerX','stickerY','stickerSize','stickerAngle',...Object.keys(stickerEffectFields).filter(id=>$(id).type==='range')].forEach(bindNumber);
 $('deleteSticker').onclick=()=>{S.stickers.splice(selected,1);selected=-1;selection=null;renderStickerUI();draw();};
-$('reset').onclick=()=>{if(!confirm('현재 편지 작업을 초기화할까요?'))return;restoreIssue=false;missingStickerRefs=[];missingFontRefs=[];S=structuredClone(defaults);if(ready&&!images[S.theme])S.theme=themes.find(t=>images[t])||S.theme;photoImage=null;backgroundImage=null;photoRef=null;backgroundRef=null;$('backgroundUploadLabel').textContent='배경 이미지 선택';selected=-1;selection=null;activeTextPart='greeting';$('uploadLabel').textContent='이미지 선택';sync();stop();toast('초기화했어요.');};
+$('reset').onclick=()=>{if(!confirm('현재 편지 작업을 초기화할까요?'))return;restoreIssue=false;missingStickerRefs=[];missingFontRefs=[];S=structuredClone(defaults);if(ready&&!images[S.theme])S.theme=themes.find(t=>images[t])||S.theme;photoImage=null;backgroundImage=null;photoRef=null;backgroundRef=null;$('backgroundUploadLabel').textContent='배경 이미지 선택';selected=-1;selection=null;activeLetterPart='greeting';activeEnvelopePart='envelopeTitle';activeTextPart=document.querySelector('.tab.active')?.dataset.tab==='paper'?activeEnvelopePart:activeLetterPart;$('uploadLabel').textContent='이미지 선택';sync();stop();toast('초기화했어요.');};
 function download(blob,name){let a=document.createElement('a');let url=URL.createObjectURL(blob);a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),3000);}
 const exportSettingIds=['pngResolution','gifResolution','gifFPS','mp4Resolution','mp4Quality','duration'];
 for(const id of exportSettingIds)$(id).addEventListener('change',saveDraft);
@@ -808,7 +844,7 @@ function currentDraft(){
  return {version:1,state:S,photo:photoRef,background:backgroundRef,
   stickers:[...customStickerAssets].map(([key,a])=>({key,ref:a.ref})).concat(missingStickerRefs),
   fonts:[...customFontAssets].map(([key,ref])=>({key,ref})).concat(missingFontRefs),
-  stickerAssetNumber,customFontNumber,activeTextPart,
+  stickerAssetNumber,customFontNumber,activeTextPart,activeLetterPart,activeEnvelopePart,
   tab:document.querySelector('.tab.active')?.dataset.tab||'paper',
   exportQualityVersion:2,exportSettings:Object.fromEntries(exportSettingIds.map(id=>[id,$(id).value]))};
 }
@@ -847,6 +883,12 @@ async function restoreDraft(){
    const style=saved.styles?.[part];
    if(style)for(const key of Object.keys(base.styles[part]))if(typeof style[key]===typeof base.styles[part][key])base.styles[part][key]=style[key];
   }
+  for(const part of envelopeParts)if(!saved.styles?.[part]){
+   const style=base.styles[part];
+   if(typeof saved.font==='string')style.font=saved.font;
+   style.color=typeof saved.envelopeColor==='string'?saved.envelopeColor:(base.theme==='black'?'#f3f0e9':defaults.envelopeColor);
+   if(part==='envelopeTitle'&&Number.isFinite(saved.envelopeSize))style.size=clamp(saved.envelopeSize,8,64);
+  }
   base.stickers=Array.isArray(saved.stickers)?saved.stickers.slice(0,30).filter(k=>k&&typeof k.type==='string'&&['envelope','letter','photo'].includes(k.target)).map(k=>({...stickerEffectsDefaults,...k})):[];
   S=base;
   const restoreImage=async(ref)=>{
@@ -876,6 +918,10 @@ async function restoreDraft(){
   // Keep references for unavailable stickers/typography so the user's data is not
   // silently substituted. The visible status explains any incomplete restoration.
   for(const part of Object.keys(base.styles))if(!fontMap[base.styles[part].font]){warn();}
+  if(letterParts.includes(d.activeLetterPart))activeLetterPart=d.activeLetterPart;
+  else if(letterParts.includes(d.activeTextPart))activeLetterPart=d.activeTextPart;
+  if(envelopeParts.includes(d.activeEnvelopePart))activeEnvelopePart=d.activeEnvelopePart;
+  else if(envelopeParts.includes(d.activeTextPart))activeEnvelopePart=d.activeTextPart;
   if(d.activeTextPart in defaults.styles)activeTextPart=d.activeTextPart;
   if(['paper','text','photo','sticker','motion'].includes(d.tab))openTab(d.tab);
   for(const id of exportSettingIds){
@@ -933,6 +979,7 @@ async function init(){
  if(!images[S.theme]){
   S.theme=themes.find(t=>images[t]);
   S.envelopeColor=S.theme==='black'?'#f3f0e9':defaults.envelopeColor;
+  for(const part of envelopeParts)S.styles[part].color=S.envelopeColor;
  }
  restart.title='개봉 모션 처음부터 재생';restart.setAttribute('aria-label','개봉 모션 처음부터 재생');restart.onclick=start;
  ready=true;play=true;time=0;sync();start();
