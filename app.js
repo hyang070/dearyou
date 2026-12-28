@@ -307,6 +307,23 @@ function drawBackground(c,w,h,s,im){
   }
  }
 }
+// The flap PNG has antialiased padding and a dark baked-in top rim. When
+// flipped open, crop the rim and feather its hinge into the envelope back.
+// Cache the textured flap once; preview, PNG, GIF and MP4 all share this asset.
+const openFlapCache=new WeakMap();
+function openFlapTexture(image){
+ let texture=openFlapCache.get(image);
+ if(texture)return texture;
+ texture=document.createElement('canvas');texture.width=503;texture.height=170;
+ const c=texture.getContext('2d');
+ c.drawImage(image,255,235,495,170,0,0,503,170);
+ c.globalCompositeOperation='destination-in';
+ const fade=c.createLinearGradient(0,0,0,3.5);
+ fade.addColorStop(0,'rgba(0,0,0,0)');fade.addColorStop(1,'rgba(0,0,0,1)');
+ c.fillStyle=fade;c.fillRect(0,0,503,170);c.globalCompositeOperation='source-over';
+ openFlapCache.set(image,texture);
+ return texture;
+}
 function render(target,t,s=S,forceOpen=false,transparent=false,uploaded=photoImage,bgUploaded=backgroundImage){
  collectRegions=target===canvas&&forceOpen;
  if(target===canvas){hitRegions=[];coverMatrix=null;}
@@ -322,7 +339,22 @@ function render(target,t,s=S,forceOpen=false,transparent=false,uploaded=photoIma
  if(collectRegions)coverMatrix=matrixOf(c);
  shadow(c,s,1.3);c.drawImage(a.envelope_back,0,0);noShadow(c);
  const co=Math.cos(Math.PI*o),flapHeight=Math.max(1,172*Math.abs(co));
- const flap=()=>{c.save();c.translate(249,233);c.scale(1,co<0?-1:1);c.drawImage(a.envelope_flap,249,233,503,172,0,0,503,flapHeight);c.restore();};
+ const flap=()=>{
+  c.save();
+  if(co<0){
+   // A 4px overlap bridges both antialiased boundaries even at a tilted,
+   // fractional-pixel rotation. Feather only the overlapping rim, leaving
+   // the triangle and vintage paper texture intact.
+   const overlap=4;
+   c.beginPath();c.rect(249,-300,503,900);c.clip();
+   c.translate(249,233+overlap);c.scale(1,-1);
+   c.drawImage(openFlapTexture(a.envelope_flap),-2,0,507,flapHeight+overlap);
+  }else{
+   c.translate(249,233);
+   c.drawImage(a.envelope_flap,249,233,503,172,0,0,503,flapHeight);
+  }
+  c.restore();
+ };
  if(co<0)flap();
  c.save();c.beginPath();c.moveTo(0,-300);c.lineTo(1000,-300);c.lineTo(1000,233);c.lineTo(752,233);c.lineTo(752,568);c.lineTo(249,568);c.lineTo(249,233);c.lineTo(0,233);c.closePath();c.clip();
  letter(c,a,s,p,s.photo);if(s.photo)polaroid(c,a,s,q,uploaded);c.restore();
