@@ -132,3 +132,8 @@ body{zoom:.95}
 .line-icon{display:block;width:65px;height:25px;max-width:100%;background:currentColor;mask-repeat:no-repeat;mask-position:center;mask-size:contain;-webkit-mask-repeat:no-repeat;-webkit-mask-position:center;-webkit-mask-size:contain}
 
 #draftStatus.error{color:#a14a3e}
+
+/* Soft color themes, matching the supplied paper textures. */
+.swatch.blue{background:#c2ccdf;--env:#dce8fb;--flap:#c6d6f2}
+.swatch.pink{background:#e1c9d8;--env:#fbe4f2;--flap:#efcfe3}
+.swatch.mint{background:#c1d9d5;--env:#deeeeb;--flap:#cae3df}

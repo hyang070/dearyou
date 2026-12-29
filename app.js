@@ -7,7 +7,7 @@ let S=structuredClone(defaults), images={}, photoImage=null, backgroundImage=nul
 let stampImage=null;const stampTint=new Map();
 const lineArt={},lineTint=new Map();
 const names=['envelope_back','envelope_front','envelope_flap','letter','polaroid'];
-const themes=['white','kraft','black'];
+const themes=['white','kraft','black','blue','pink','mint'];
 let embeddedParts={};
 try{embeddedParts=JSON.parse($('letterAssets')?.textContent||'{}');}catch(e){console.warn('Embedded paper asset data unavailable');}
 async function loadPaperPart(theme,name){
@@ -64,7 +64,7 @@ async function initDecorations(){
   const a=images[theme];if(!a)return;
   a.basicPreview=paperPreview(a.letter);
   try{
-   a.letterFrame=await loadDecoration(theme==='white'?'frame':'frame_'+theme,'assets/'+theme+'/letter_frame.webp');
+   a.letterFrame=await loadDecoration(theme==='white'?'frame':'frame_'+theme,'assets/'+theme+'/letter_frame.'+(['blue','pink','mint'].includes(theme)?'png':'webp'));
    a.framePreview=paperPreview(a.letterFrame);
   }catch(e){console.warn('Frame paper unavailable:',theme,e.message);}
  }));
